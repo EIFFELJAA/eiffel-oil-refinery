@@ -1,0 +1,83 @@
+/* Process Control */
+(function () {
+'use strict';
+const { $, $$, text, val, fmt } = VP;
+const D = l => VP.TAGS[l.pv].dec + 1;
+
+const bar = (label, inner) => `<div class="vb">${inner}<span>${label}</span></div>`;
+const loopCard = (id, l) => {
+  const t = VP.TAGS[l.pv];
+  return `<section class="panel" data-loop="${id}"><h2>${l.name} <small>${l.title}</small></h2><div class="body fp">
+    <div class="bars"><div data-tip="tag:${l.pv}">${bar('PV', VP.vbar(l.pv, t.range[1]))}</div><div data-tip="out_${id}">${bar('OP', '<div class="vbar"><i class="fill" data-f="opbar"></i></div>')}</div></div>
+    <div><span class="seg"><button data-mode="AUTO" data-tip="auto">AUTO</button><button data-mode="MAN" data-tip="man">MANUAL</button></span>
+    <dl style="margin-top:8px"><dt>PV</dt><dd data-f="pv"></dd><dt>SP</dt><dd data-f="spv"></dd><dt>Error</dt><dd data-f="err"></dd><dt>OP</dt><dd data-f="out"></dd></dl>
+    <div class="field" data-tip="sp_${id}"><label class="cap" for="sp-${id}"><span class="q">Setpoint</span></label><div class="row"><input type="number" id="sp-${id}" data-f="sp" min="0" max="${t.range[1]}" step="1" value="${l.sp}">${t.unit}<button data-act="sp">ตั้งค่า</button></div><span data-f="note"></span></div></div>
+    <div data-tip="out_${id}" style="grid-column:1/-1"><label class="cap" for="out-${id}"><span class="q">${VP.AO[l.ao]}</span></label><input type="range" id="out-${id}" data-f="man" min="0" max="100" value="${l.out}"><div class="dim" data-f="lock"></div></div>
+  </div></section>`;
+};
+const pumpCell = p => `<td><span class="lamp" data-lamp="${p}"></span><span data-state="${p}"></span></td><td><button data-cmd="${p}" data-tip="cmd" aria-label="อนุญาต ${VP.label(p)}"></button></td>`;
+
+VP.screens.control = {
+  title: 'Control', heading: 'ควบคุมกระบวนการ',
+  mount(el, sim) {
+    el.innerHTML = `<div class="stackv"><div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(290px,1fr))">${Object.entries(sim.loops).map(([id, l]) => loopCard(id, l)).join('')}
+      <section class="panel"><h2>ปรับด้วยมือ <small>ไม่มี PID คุม</small></h2><div class="body">
+      ${Object.entries(VP.DOSE).map(([g, { name: n, tag: k }]) =>
+        `<div class="field"><div data-tip="dose_${g}"><label class="cap" for="d-${g}"><span class="q">${n}</span><b data-dose-v="${g}"></b></label><input type="range" id="d-${g}" data-dose="${g}" min="0" max="100" value="${sim.dose[g]}"></div>
+        <div data-tip="tag:${k}"><div class="row"><span class="dim">${VP.TAGS[k].desc}</span><b data-pv="${k}"></b></div>${VP.gauge(k, VP.TAGS[k].range[1])}</div></div>`).join('')}</div></section></div>
+      <div class="cols" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))"><section class="panel"><h2>ปัจจัยภายนอก <small>ใช้ทดลอง Load Disturbance</small></h2><div class="body">
+      ${Object.entries(VP.ENV).map(([k, { name: n, unit: un }]) => `<label class="field" data-tip="env_${k}"><span class="cap"><span class="q">${n}</span><b data-env-v="${k}" data-u="${un}"></b></span><input type="range" min="${VP.ENV[k].lo}" max="${VP.ENV[k].hi}" value="${sim.env[k]}" data-env="${k}"></label>`).join('')}<div class="field"><button data-act="env">กลับค่าปกติ</button></div></div></section>
+      <section class="panel" data-tip="lc302"><h2>LC-302 <small>ระดับ Reflux Drum คุมวาล์ว Naphtha</small></h2><div class="body"><table><tr><td>ระดับควบคุม</td><td class="n">${VP.LC302_SP} %</td></tr><tr><td>ระดับ Reflux Drum</td><td class="n" data-x="lt"></td></tr><tr><td>วาล์ว LV-302</td><td class="n" data-x="sc"></td></tr><tr><td>Naphtha ที่ส่งออก</td><td class="n" data-x="ft"></td></tr></table></div></section></div>
+      <section class="panel"><h2>ปั๊มและพัดลม</h2><div class="scroll"><table>
+      <tr><th>กลุ่มปั๊ม</th><th><span class="q" data-tip="duty" tabindex="0">Duty</span></th><th>ปั๊ม A</th><th><span class="q" data-tip="cmd" tabindex="0">อนุญาต A</span></th><th>ปั๊ม B</th><th><span class="q" data-tip="cmd" tabindex="0">อนุญาต B</span></th></tr>
+      ${VP.GROUPS.map(g => `<tr><td><b>${VP.label(g.id)}</b> <span class="dim">${g.name}</span></td><td><span class="seg" data-tip="duty"><button data-duty="${g.id}:A">A</button><button data-duty="${g.id}:B">B</button></span></td>${pumpCell(g.id + 'A')}${pumpCell(g.id + 'B')}</tr>`).join('')}
+      </table></div></section></div>`;
+    const setSp = card => {
+      const id = card.dataset.loop, input = $('[data-f=sp]', card), note = $('[data-f=note]', card);
+      if (!VP.send(() => { const e = sim.setSp(id, input.value); if (e) input.value = sim.loops[id].sp; note.className = e ? 'err' : 'okmsg'; text(note, e || 'ตั้งแล้ว'); })) input.value = sim.loops[id].sp;
+    };
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      const card = b.closest('[data-loop]');
+      if (b.dataset.mode) VP.send(() => sim.setMode(card.dataset.loop, b.dataset.mode));
+      if (b.dataset.act === 'env') for (const k in VP.ENV) { sim.setEnv(k, VP.ENV[k].def); $('[data-env=' + k + ']', el).value = sim.env[k]; }
+      if (b.dataset.act === 'sp') setSp(card);
+      if (b.dataset.cmd) VP.send(() => { sim.cmd[b.dataset.cmd] = !sim.cmd[b.dataset.cmd]; });
+      if (b.dataset.duty) { const [g, x] = b.dataset.duty.split(':'); VP.send(() => { sim.duty[g] = x; }); }
+      this.update();
+    });
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.f === 'sp') { setSp(e.target.closest('[data-loop]')); this.update(); } });
+    el.addEventListener('input', e => {
+      if (e.target.dataset.f === 'sp') text($('[data-f=note]', e.target.closest('[data-loop]')), '');
+      const d = e.target.dataset, v = Number(e.target.value);
+      if (d.env) sim.setEnv(d.env, v); /* โลกภายนอก ไม่ใช่คำสั่งผ่าน PLC */
+      if (d.dose) VP.send(() => { sim.dose[d.dose] = v; });
+      if (e.target.dataset.f === 'man') { const l = sim.loops[e.target.closest('[data-loop]').dataset.loop]; VP.send(() => { if (l.mode === 'MAN') l.out = v; }); }
+      this.update();
+    });
+  },
+  update(sim) {
+    for (const card of $$('[data-loop]')) {
+      const id = card.dataset.loop, l = sim.loops[id], man = l.mode === 'MAN', g = VP.TAGS[l.pv];
+      text($('[data-f=pv]', card), val(sim, l.pv));
+      text($('[data-f=err]', card), sim.bad[l.pv] ? 'BAD' : fmt(l.sp - sim.pv[l.pv], D(l)) + ' ' + g.unit); text($('[data-f=spv]', card), fmt(l.sp, D(l)) + ' ' + g.unit);
+      text($('[data-f=out]', card), fmt(sim.ao[l.ao], 0) + ' %'); $('[data-f=opbar]', card).style.height = sim.ao[l.ao] + '%';
+      $$('[data-mode]', card).forEach(b => b.classList.toggle('sel', b.dataset.mode === l.mode));
+      const slider = $('[data-f=man]', card); slider.disabled = !man; if (!man) slider.value = l.out;
+      text($('[data-f=lock]', card), !sim.loopEnabled(id) ? 'อุปกรณ์ของ loop นี้ไม่ได้เดิน output จึงเป็น 0' : man ? 'เลื่อนเพื่อสั่ง output เอง' : 'PID สั่งอยู่ เลื่อนเองได้เมื่ออยู่ใน MANUAL');
+    }
+    VP.setGauges(sim);
+    for (const b of $$('[data-env-v]')) text(b, fmt(VP.sim.env[b.dataset.envV], 0) + ' ' + b.dataset.u);
+    text($('[data-x=lt]'), val(sim, 'LT302')); text($('[data-x=sc]'), fmt(sim.ao.LV302, 0) + ' %'); text($('[data-x=ft]'), val(sim, 'FT401') + (sim.dout.XV501 ? ' (ลงถัง Slop)' : ''));
+    for (const b of $$('[data-dose-v]')) text(b, sim.dose[b.dataset.doseV] + ' %');
+    for (const b of $$('[data-pv]')) text(b, val(sim, b.dataset.pv));
+    for (const b of $$('[data-cmd]')) { const on = sim.cmd[b.dataset.cmd]; text(b, on ? 'ON' : 'OFF'); b.classList.toggle('sure', !on); b.setAttribute('aria-pressed', on); }
+    for (const b of $$('[data-duty]')) { const [g, x] = b.dataset.duty.split(':'); b.classList.toggle('sel', sim.duty[g] === x); }
+    for (const n of $$('[data-lamp]')) {
+      const p = n.dataset.lamp, bad = sim.di[p + '_OL'] || sim.bits[p + '_FAIL'], run = sim.di[p + '_FB'];
+      n.className = 'lamp ' + (bad ? 'bad' : run ? 'on' : '');
+      text($(`[data-state="${p}"]`), sim.di[p + '_OL'] ? 'Overload' : bad ? 'Fail (รอ RESET)' : run ? 'เดิน' : sim.cmd[p] ? 'พร้อมใช้' : 'ปิดไว้');
+    }
+  }
+};
+})();
