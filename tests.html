@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="th"><meta charset="utf-8"><title>Refinery core tests</title>
+<body><pre id="out"></pre>
+<script src="js/config.js"></script>
+<script src="js/core.js"></script>
+<script src="js/pidtest.js"></script>
+<script>
+const results = [];
+function test(name, fn) { try { fn(); results.push('PASS ' + name); } catch (e) { results.push('FAIL ' + name + ' :: ' + e.message); } }
+function ok(c, msg) { if (!c) throw new Error(msg || 'assertion failed'); }
+function near(a, b, tol, msg) { ok(Math.abs(a - b) <= tol, (msg || '') + ' got ' + a.toFixed(3) + ' want ' + b + '±' + tol); }
+function run(s, sec) { for (let i = 0; i < sec * 10; i++) s.step(0.1); }
+function fresh() { const s = VP.createSim(); run(s, 5); return s; }
+const active = (s, id) => s.alarms.some(a => a.id === id && a.active);
+const list = s => s.alarms.filter(a => a.active).map(a => a.id).join(), logged = s => s.alarmLog.map(a => a.id).join();
+const sum = s => VP.PRODUCTS.reduce((a, k) => a + s.pv[k], 0);
+function nominal(s, tol = 1) {
+  for (const [k, v, t] of [['FT101', 500, 5], ['TT201', 360, 1.5], ['TT301', 115, 1], ['LT301', 50, 1.5], ['LT302', 50, 3], ['PT301', 1.5, 0.05], ['TT101', 250, 3], ['AT401', 175, 3], ['AT402', 62, 1.5], ['AT201', 3, 0.4], ['FT401', 110, 5], ['FT403', 130, 5]]) near(s.pv[k], v, t * tol, k);
+}
+test('steady state holds with no alarms', () => { const s = fresh(); run(s, 600); nominal(s); ok(!logged(s), logged(s)); near(sum(s), s.pv.FT101, 3, 'balance'); });
+for (const [id, sp, tol] of [['FIC101', 450, 5], ['TIC201', 366, 1], ['TIC301', 121, 0.8], ['LIC301', 58, 1]]) test('setpoint step settles ' + id, () => { const s = fresh(); ok(!s.setSp(id, sp)); run(s, 500); near(s.pv[s.loops[id].pv], sp, tol); ok(!list(s), list(s)); });
+test('mass balance closes over the vessels', () => {
+  const s = fresh(); s.setEnv('api', 28); const a = s.real.LT301 + s.real.LT302; let net = 0;
+  for (let i = 0; i < 1200; i++) { s.step(0.1); net += s.real.colFeed - VP.PRODUCTS.reduce((x, k) => x + s.real[k], 0); }
+  near(s.real.LT301 + s.real.LT302 - a, net * VP.PROC.hold * 0.1, 1);
+});
+test('pump curve: more flow means less discharge pressure', () => { const s = fresh(), p = s.pv.PIT101; s.setSp('FIC101', 400); run(s, 100); ok(s.pv.PIT101 > p + 1); });
+test('lighter crude gives more naphtha, heavier gives more residue', () => { const a = fresh(), b = fresh(); a.setEnv('api', 40); b.setEnv('api', 27); run(a, 500); run(b, 500); ok(a.pv.FT401 > 115 && b.pv.FT401 < 105, a.pv.FT401 + ' ' + b.pv.FT401); ok(b.pv.FT404 > a.pv.FT404 + 40); });
+for (const [k, v] of [['api', 27], ['api', 40], ['lhv', 33], ['lhv', 45], ['amb', 20], ['amb', 42]]) test('disturbance ' + k + '=' + v + ' is absorbed without a trip', () => { const s = fresh(); s.setEnv(k, v); run(s, 700); ok(s.bits.ST_RUN, s.stepOf()); near(s.pv.TT201, 360, 2); near(s.pv.TT301, 115, 2); near(s.pv.LT301, 50, 2); ok(!/HTRIP/.test(logged(s)), logged(s)); });
+test('richer fuel gas lowers O2, more air raises it', () => { const s = fresh(); s.setEnv('lhv', 46); run(s, 20); ok(s.pv.AT201 < 2.5, '' + s.pv.AT201); s.dose.K201 = 65; run(s, 100); ok(s.pv.AT201 > 4); });
+test('startup goes through every step in order, products to slop until on spec', () => {
+  const s = fresh(); s.press('STOP'); run(s, 400); ok(s.stepOf() === '', s.stepOf()); ok(VP.MOTORS.every(m => !s.dout[m])); ok(!list(s), list(s));
+  s.press('START'); const seen = []; let early = false, max = 0, t = 0;
+  for (let i = 0; i < 6000; i++) { s.step(0.1); const k = s.stepOf(); if (seen.at(-1) !== k) { seen.push(k); if (k === 'ST_RUN') t = i / 10; } if (/ST[1-4]/.test(k) && !s.dout.XV501) early = true; max = Math.max(max, s.pv.TT201); }
+  results.push('     startup ' + t + ' s, max COT ' + max.toFixed(1) + ', log ' + logged(s));
+  ok(seen.join() === 'ST1,ST2,ST3,ST4,ST_RUN', seen.join()); ok(!early); ok(t && t < 300); ok(max < 380); nominal(s, 2); ok(!list(s), list(s));
+});
+test('no fuel before purge is complete', () => { const s = fresh(); s.press('STOP'); run(s, 400); s.press('START'); let purge = 0; for (let i = 0; i < 600 && !s.dout.XV201; i++) { s.step(0.1); if (s.di.K201A_FB) purge += 0.1; } ok(s.dout.XV201 && purge > 7.8, '' + purge); });
+test('START during shutdown restarts', () => { const s = fresh(); s.press('STOP'); run(s, 12); ok(!s.dout.XV201 && s.dout.P101A); s.press('START'); run(s, 300); ok(s.bits.ST_RUN, s.stepOf()); });
+test('ESTOP drops everything at once and does not restart alone', () => { const s = fresh(); s.setEstop(true); run(s, 0.3); ok(VP.MOTORS.every(m => !s.dout[m]) && !s.dout.XV201); s.press('START'); run(s, 2); ok(!s.dout.P101A); s.setEstop(false); run(s, 5); ok(VP.MOTORS.every(m => !s.dout[m])); });
+test('low feed trips the heater, latches, and restarts after RESET', () => {
+  const s = fresh(); s.cmd.P101A = s.cmd.P101B = false; run(s, 8); ok(!s.dout.XV201 && s.bits.HTR_TRIP && active(s, 'HTRIP')); s.cmd.P101A = true; run(s, 40); ok(!s.dout.XV201 && s.stepOf() === 'ST1', s.stepOf());
+  s.press('RESET'); run(s, 500); ok(s.bits.ST_RUN, s.stepOf()); nominal(s, 2);
+});
+test('both condenser fans lost: pressure trips the heater', () => { const s = fresh(); s.bits.x = 1; for (const m of VP.FANS) s.bits[m + '_FAIL'] = true; run(s, 60); ok(s.bits.HTR_TRIP, 'P ' + s.pv.PT301); ok(s.pv.PT301 < 4.5); });
+test('standby pump takes over on duty overload without a trip', () => { const s = fresh(); s.injectFault('P101A_OL'); run(s, 60); ok(!s.dout.P101A && s.dout.P101B && s.bits.ST_RUN); ok(active(s, 'P101A_OL')); near(s.pv.FT101, 500, 15); });
+test('mud wash cleans the desalter and does not trip', () => {
+  const s = fresh(); s.real.LT102 = 34; run(s, 10); const n = s.alarmLog.length; s.press('MW'); const seen = [];
+  for (let i = 0; i < 3000; i++) { s.step(0.1); const k = s.mwStep(); if (seen.at(-1) !== k) seen.push(k); }
+  ok(seen.join() === 'MW1,MW2,MW3,MW4,', seen.join()); ok(s.pv.LT102 < 14, '' + s.pv.LT102); ok(s.alarmLog.length === n, logged(s)); nominal(s, 2);
+});
+test('auto mud wash starts on high mud; without it salt rises', () => { const s = fresh(); s.mwAuto = true; s.real.LT102 = 40; run(s, 10); ok(s.bits.MW_ACTIVE); const b = fresh(); b.real.LT102 = 60; run(b, 60); ok(active(b, 'MUD') && b.pv.AT102 > 3, '' + b.pv.AT102); });
+test('off-spec products go to slop, then return', () => { const s = fresh(); s.dose.FV303 = 0; run(s, 100); ok(s.dout.XV501 && active(s, 'QUAL')); s.dose.FV303 = 50; run(s, 150); ok(!s.dout.XV501); });
+test('invalid scaling and limits are rejected', () => { const s = fresh(); for (const [a, b] of [[4, 0], [2, 2], [NaN, 4], ['', 4]]) ok(!s.setScale('TT201', a, b)); ok(!s.setInterlock('cotHH', '')); ok(!s.setInterlock('cotHH', 9999)); });
+test('limit relations are checked together', () => {
+  const s = fresh(), sc = s.scale; ok(s.applySettings(sc, { cotHH: 355 }).hard.length && s.interlock.cotHH === 385); ok(s.applySettings(sc, { botMin: 80 }).hard.length); ok(s.applySettings({ TT201: [0, 380] }, {}).hard.length && s.scale.TT201[1] === 500);
+  const r = s.applySettings(sc, { presHH: 2 }); ok(!r.hard.length && r.soft.length === 1); ok(s.setSp('TIC201', 390)); ok(!s.setSp('TIC201', 365));
+});
+test('corrupt or contradictory saved config falls back', () => { for (const bad of [null, 5, 'x', { scale: { TT201: [9, 1] }, interlock: { cotHH: 'a' }, gains: { TIC201: { kp: -1 } } }, { interlock: { cotHH: 340 } }]) { const s = VP.createSim(bad); ok(s.interlock.cotHH === 385 && s.scale.TT201[1] === 500 && s.loops.TIC201.kp > 0); } });
+test('manual to auto is bumpless in both directions', () => { for (const [id, u] of [['TIC201', 55], ['TIC301', 55]]) { const s = fresh(), l = s.loops[id]; s.setMode(id, 'MAN'); l.out = u; run(s, 3); s.setMode(id, 'AUTO'); s.step(0.1); near(l.out, u, 4, id); } });
+test('valve stroke is rate limited', () => { const s = fresh(); s.setMode('FIC101', 'MAN'); s.loops.FIC101.out = 100; run(s, 2); ok(s.pos.FV101 < 72 && s.pos.FV101 > 60); });
+test('signal loss on the heater trips it and recovers', () => { const s = fresh(); s.setSigLoss('TT201', true); run(s, 3); ok(!s.dout.XV201); s.setSigLoss('TT201', false); run(s, 2); s.press('RESET'); run(s, 400); ok(s.bits.ST_RUN, s.stepOf()); });
+test('first-out marks the root cause; log keeps ack and end', () => { const s = fresh(); s.injectFault('TT201_BREAK'); run(s, 100); const f = s.alarmLog.filter(a => a.first); ok(s.alarmLog.length > 1 && f.at(-1).id === 'SIG_TT201', f.map(a => a.id).join()); s.ack(); s.repair(); run(s, 3); const r = s.alarmLog.find(a => a.id === 'SIG_TT201'); ok(r.tAck && r.tEnd); });
+test('history records and is capped', () => { const s = fresh(); run(s, 4000); ok(s.history.length === 3600); ok(Object.values(s.history.at(-1)).every(Number.isFinite)); });
+test('every equipment has a field check', () => { const s = fresh(); for (const e of VP.EQUIPMENT) ok(s.fieldCheck(e) !== 'ไม่รู้จักอุปกรณ์', e); });
+for (const f of VP.FAULTS) test('fault ' + f.id + ' shows symptoms, is diagnosable and repairable', () => {
+  const s = fresh(); s.injectFault(f.id); run(s, 240); ok(list(s), 'no alarm'); results.push('     ' + f.id + ' -> ' + logged(s) + ' step ' + s.stepOf());
+  ok(f.report && VP.EQUIPMENT.includes(f.eq), 'eq'); ok(!s.diagnose('NOPE') && s.diagnose(f.id));
+  s.repair(); s.press('RESET'); run(s, 100); s.press('RESET'); run(s, 800); nominal(s, 2); ok(!list(s), 'still active: ' + list(s));
+});
+for (const id in VP.LOOPS) test('offline PID comparison ' + id, () => {
+  const g = VP.DEF_GAINS[id], z = VP.STEP[id].def, out = {};
+  for (const [n, x] of [['P', { ...g, ki: 0, kd: 0 }], ['PI', { ...g, kd: 0 }], ['PID', g]]) for (const k of ['sp', 'load']) { const r = VP.offlineTest(id, x, k, z); ok(r, n + k + ' aborted'); out[n + k] = VP.metrics(r); }
+  results.push('     ' + id + ' ' + Object.entries(out).map(([k, m]) => k + JSON.stringify(m, (a, v) => typeof v === 'number' ? +v.toFixed(2) : v)).join('\n       '));
+  ok(out.PIDsp.settle !== null && out.PIDload.settle !== null, 'pid does not settle'); ok(out.PIDload.dev > VP.STEP[id].band, 'load too small'); ok(out.PIDsp.over < 25, 'overshoot');
+});
+const failed = results.filter(r => r.startsWith('FAIL')).length;
+document.getElementById('out').textContent = `${results.filter(r => r.startsWith('PASS')).length} passed, ${failed} failed\n` + results.join('\n');
+</script></body></html>
