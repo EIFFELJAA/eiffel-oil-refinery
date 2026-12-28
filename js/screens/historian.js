@@ -6,7 +6,7 @@ const C = ['#1f5fa8', '#2f7d46', '#a86400', '#7a3e9d', '#8a3b1c', '#b0367a', '#0
 const pen = (key, label, color, chart, max, unit, dec) => ({ key, label, color, chart, max, unit, dec });
 const tp = (k, color, chart) => pen(k, VP.TAGS[k].name, color, chart, VP.TAGS[k].range[1], VP.TAGS[k].unit, VP.TAGS[k].dec);
 const GROUPS = [
-  ['ระดับ (Level)', [pen('LT101', 'LT-101 (% ของถัง)', C[0], 0, 15, 'm', 1), tp('LT102', C[4], 0), tp('LT301', C[2], 0), pen('SP_LIC301', 'SP LIC-301', C[2], 0, 100, '%', 1), tp('LT302', C[1], 0)]],
+  ['ระดับ (Level)', [pen('LT101', 'LT-101', C[0], 0, 15, 'm', 1), tp('LT102', C[4], 0), tp('LT301', C[2], 0), pen('SP_LIC301', 'SP LIC-301', C[2], 0, 100, '%', 1), tp('LT302', C[1], 0)]],
   ['อุณหภูมิ / ความดัน', [tp('TT101', C[4], 1), tp('TT201', C[2], 1), pen('SP_TIC201', 'SP TIC-201', C[2], 1, 500, '°C', 1), tp('TT301', C[0], 1), pen('SP_TIC301', 'SP TIC-301', C[0], 1, 250, '°C', 1), tp('PT301', C[5], 1), tp('PIT101', C[6], 1)]],
   ['อัตราไหล', [tp('FT101', C[1], 1), pen('SP_FIC101', 'SP FIC-101', C[1], 1, 800, 'm³/h', 0), tp('FT201', C[7], 1), tp('FT301', C[3], 1), ...VP.PRODUCTS.map((k, i) => tp(k, C[8 + i], 1))]],
   ['คุณภาพ', [tp('AT102', C[4], 1), tp('AT201', C[5], 1), tp('AT401', C[6], 1), tp('AT402', C[10], 1)]],
@@ -32,7 +32,7 @@ function view(sim) {
 }
 
 function csv(sim) {
-  const rows = [['time_s', ...PENS.map(p => p.label)], ...sim.history.map(h => [h.t.toFixed(0), ...PENS.map(p => fmt(h[p.key], p.dec))])];
+  const rows = [['time_s', ...PENS.map(p => p.label + (p.unit && p.unit !== '%' ? ' (' + p.unit + ')' : ''))], ...sim.history.map(h => [h.t.toFixed(0), ...PENS.map(p => fmt(h[p.key], p.dec))])];
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + rows.map(r => r.join(',')).join('\r\n')], { type: 'text/csv' }));
   a.download = 'refinery-history.csv'; a.click();
@@ -48,7 +48,7 @@ VP.screens.historian = {
       <section class="panel stack"><h2>กราฟ <small id="range"></small></h2><div class="body">
         <div class="row"><label data-tip="chartmode" class="q">โหมด <select id="mode2"><option value="live">Realtime</option><option value="hist">Historical</option></select></label>
           <span style="flex:1"></span><span class="seg" data-tip="pan"><button id="left">&lt; ก่อนหน้า</button><button id="right">ถัดไป &gt;</button></span><span class="seg" data-tip="zoom"><button id="zin">ซูมเข้า</button><button id="zout">ซูมออก</button></span><button id="export" data-tip="csv">ส่งออก CSV</button></div>
-        <h3>ระดับ (%)</h3><canvas id="c0"></canvas><h3>ค่ากระบวนการ (% ของช่วงวัด)</h3><canvas id="c1"></canvas><h3>สถานะเดิน / หยุด</h3><canvas id="c2" class="short"></canvas>
+        <h3>ระดับ (% ของช่วงวัด)</h3><canvas id="c0"></canvas><h3>ค่ากระบวนการ (% ของช่วงวัด)</h3><canvas id="c1"></canvas><h3>สถานะเดิน / หยุด</h3><canvas id="c2" class="short"></canvas>
         <h3>ลากแถบนี้เพื่อเลือกช่วงเวลา</h3><canvas id="nav-strip"></canvas></div></section>
       <section class="panel"><h2>สถิติในช่วงที่ดู</h2><div class="scroll"><table id="stats"></table></div></section></div></div>`;
     const go = () => this.update();
