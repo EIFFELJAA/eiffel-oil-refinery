@@ -74,6 +74,8 @@ for (const id in VP.LOOPS) test('offline PID comparison ' + id, () => {
   results.push('     ' + id + ' ' + Object.entries(out).map(([k, m]) => k + JSON.stringify(m, (a, v) => typeof v === 'number' ? +v.toFixed(2) : v)).join('\n       '));
   ok(out.PIDsp.settle !== null && out.PIDload.settle !== null, 'pid does not settle'); ok(out.PIDload.dev > VP.STEP[id].band, 'load too small'); ok(out.PIDsp.over < 25, 'overshoot');
 });
+test('one conflicting saved limit does not wipe the others', () => { const s = VP.createSim({ interlock: { epMax: 185, cotHH: 340 } }); ok(s.interlock.epMax === 185 && s.interlock.cotHH === 385); });
+test('repair gives back the setpoint the trainee had', () => { const s = fresh(); s.setSp('LIC301', 45); s.injectFault('LT301_FROZEN'); s.repair(); ok(s.loops.LIC301.sp === 45); s.injectFault('LT301_FROZEN'); s.setSp('LIC301', 60); s.repair(); ok(s.loops.LIC301.sp === 60); });
 const failed = results.filter(r => r.startsWith('FAIL')).length;
 document.getElementById('out').textContent = `${results.filter(r => r.startsWith('PASS')).length} passed, ${failed} failed\n` + results.join('\n');
 </script></body></html>
