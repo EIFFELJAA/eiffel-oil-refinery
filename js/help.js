@@ -165,7 +165,7 @@ VP.bitText = bitText;
 function resolve(key) {
   if (T[key]) return T[key];
   const [kind, id] = key.split(':');
-  if (kind === 'bit') return { t: id, why: bitText(id) + (VP.sim.bits[id] ? ' ตอนนี้เป็นจริง (1)' : ' ตอนนี้ไม่เป็นจริง (0)') };
+  if (kind === 'bit') return { t: id, why: bitText(id) + (VP.hmi().bits[id] ? ' ตอนนี้เป็นจริง (1)' : ' ตอนนี้ไม่เป็นจริง (0)') };
   if (kind === 'tag') {
     const g = VP.TAGS[id], n = VP.NORMAL[id];
     return { t: g.name, why: VP.sim.desc[id] || g.desc, note: (n ? 'ช่วงปกติ ' + n[0] + '–' + n[1] + ' ' + g.unit + ' · ' : '') + 'ช่วงวัด 0–' + g.range[1] + ' ' + g.unit };

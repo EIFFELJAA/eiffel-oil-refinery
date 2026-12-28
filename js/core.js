@@ -83,11 +83,11 @@ VP.createSim = function (saved) {
     s.repair();
     if (!VP.FAULTS.some(f => f.id === id)) return false;
     s.fault = id;
-    if (id === 'LT301_FROZEN') { s.frozenAt = s.sens.LT301; s.loops.LIC301.sp = 55; }
+    if (id === 'LT301_FROZEN') { s.frozenAt = s.sens.LT301; s.spBefore = s.loops.LIC301.sp; s.loops.LIC301.sp = 55; }
     return true;
   };
   s.diagnose = id => !!s.fault && s.fault === id;
-  s.repair = () => { if (s.fault === 'LT301_FROZEN') s.loops.LIC301.sp = 50; s.fault = null; };
+  s.repair = () => { if (s.fault === 'LT301_FROZEN' && s.loops.LIC301.sp === 55) s.loops.LIC301.sp = s.spBefore; /* คืน Setpoint เดิม เว้นแต่ผู้ฝึกตั้งใหม่เอง */ s.fault = null; };
 
   /* สิ่งที่ช่างเห็นเมื่อเดินไปดูหน้างาน */
   s.fieldCheck = eq => {
@@ -315,7 +315,10 @@ VP.createSim = function (saved) {
       if (typeof d === 'string') s.desc[k] = d;
     }
     for (const k in VP.LIMITS) s.setInterlock(k, get(saved.interlock, k));
-    /* ค่าที่บันทึกไว้ขัดแย้งกันเอง: กลับไปใช้ค่าเริ่มต้นทั้งชุด */
+    /* ค่าที่บันทึกไว้ขัดแย้งกันเอง: คืนค่าเริ่มต้นเฉพาะตัวที่ขัดกัน ยังไม่ผ่านจึงคืนทั้งชุด */
+    const clash = s.limitIssues().filter(x => x.hard).flatMap(x => x.keys);
+    for (const k of clash) s.interlock[k] = VP.DEF_INTERLOCK[k];
+    if (clash.length) s.log('ค่าจำกัดที่บันทึกไว้ขัดแย้งกัน จึงใช้ค่าเริ่มต้นแทน: ' + [...new Set(clash)].map(k => VP.LIMITS[k].label).join(', '));
     if (s.limitIssues().some(x => x.hard)) { s.interlock = Object.assign({}, VP.DEF_INTERLOCK); if (s.limitIssues().some(x => x.hard)) for (const k in VP.TAGS) s.scale[k] = VP.TAGS[k].range.slice(); }
     for (const k of IDS) { const g = get(saved.gains, k); if (g) s.setGains(k, g); }
   }
